@@ -241,7 +241,7 @@ class ExtruderStepper:
                           - min(self.backlash_deduct, play)
                             * pal / BACKLASH_BLEED_STEPS)
         elif play > 0. and self.backlash_deduct > 0. \
-                and self._backlash_target == -play:
+                and self._backlash_target == self._restart_base - play:
             # Retour : on repousse tout SAUF la deduction. Le decalage se REPOSE
             # donc a -deduct pendant l'impression au lieu de revenir a zero : la
             # pression arrive moins fort a la buse, ce qui evite la goutte formee
