@@ -782,7 +782,11 @@ class PrinterExtruder:
                 # material has none of the "stationary head over-extrudes"
                 # risk the extrude side has, and the take-up's own retract
                 # already claims the full jeu in one move the same way.
-                newpos[3] += es._creep_owed
+                # YUMI: settling the debt puts the offset back to zero, so
+                # downstream == the raw gcode target -- there is nothing to
+                # add here. Adding owed instead landed the chain exactly
+                # where it already sat (-owed + owed), so the slicer's
+                # retraction moved the filament by NOTHING.
                 es._creep_owed = 0.
                 es._creep_bleed_left = 0.
             elif de > 0. and es._creep_owed > 0.:
@@ -817,11 +821,17 @@ class PrinterExtruder:
                         es._creep_bleed_left = 0.  # float residue left owing
                 else:
                     repay = es._creep_owed
-                newpos[3] += repay
                 es._creep_owed -= repay
                 if es._creep_owed <= 0.:
                     es._creep_owed = 0.
                     es._creep_bleed_left = 0.
+                # YUMI: one convention, written the same way as the travel
+                # branch above -- downstream is gcode minus what is STILL
+                # owed. The move then carries de + repay by itself. Sending
+                # gcode + repay added the debt a second time (the chain was
+                # already at -owed), over-extruding by the WHOLE debt on the
+                # first repaying move.
+                newpos[3] -= es._creep_owed
         self._creep_old_transform.move(newpos, speed)
     def stats(self, eventtime):
         return self.heater.stats(eventtime)

@@ -104,13 +104,22 @@ e_before = pe._creep_old_transform.pos[3]
 pe.move([80., 0., 30., 2.], 1500.)          # real extrusion: E target = 2 (abs)
 check('D repayment: owed cleared to zero', es._creep_owed == 0.,
       'owed=%.6f' % es._creep_owed)
-expected_e = e_before + owed_before + (2. - e_before)  # de_gcode + repay
-# Simpler equivalent check: the E actually SENT equals what the gcode asked
-# for (2.) PLUS the owed amount -- net material stays exact, nothing lost.
-check('D repayment: E sent == gcode target + repay, not just gcode target',
-      abs(pe._creep_old_transform.pos[3] - (2. + owed_before)) < 1e-9,
-      'E=%.6f expected=%.6f' % (pe._creep_old_transform.pos[3],
-                                2. + owed_before))
+# YUMI: the transform's convention is set by the travel branch -- it sends
+# downstream = gcode - owed. Repaying a share must therefore send
+# gcode - owed_still_owing, NOT gcode + share: the chain ALREADY sits at
+# -owed, so adding the share on top of the raw gcode value walks it by
+# de + 2*owed instead of de + share. The DELTA does carry the repaid
+# material back (that part of the old reasoning was right); the absolute
+# POSITION is what was wrong. Debt fully cleared here, so downstream ==
+# gcode, and the move == de + owed_before.
+check('D repayment: E sent == gcode target minus what is still owed',
+      abs(pe._creep_old_transform.pos[3] - 2.) < 1e-9,
+      'E=%.6f expected=%.6f' % (pe._creep_old_transform.pos[3], 2.))
+check('D repayment: the MOVE carries the gcode delta plus the repaid debt',
+      abs((pe._creep_old_transform.pos[3] - e_before)
+          - ((2. - 0.) + owed_before)) < 1e-9,
+      'move=%.6f expected=%.6f' % (pe._creep_old_transform.pos[3] - e_before,
+                                   2. + owed_before))
 
 # --- Case E: a real retract (de < 0) is untouched by this layer -------------
 es = FakeStepper(rate=0.002, cap=1., min_dist=10.)
@@ -138,9 +147,9 @@ check('G get_position() reports 0 (gcode frame), not the raw chain E',
       abs(pe.get_position()[3] - 0.) < 1e-9,
       'reported=%.6f' % pe.get_position()[3])
 pe.move([50., 25., 0., 3.], 1500.)  # now a real extrude, absolute E target 3
-check('G repayment after accumulation: full owed added on top of the target',
-      abs(pe._creep_old_transform.pos[3] - (3. + 0.75)) < 1e-9,
-      'E=%.6f expected=%.6f' % (pe._creep_old_transform.pos[3], 3.75))
+check('G repayment after accumulation: debt cleared, so downstream == gcode',
+      abs(pe._creep_old_transform.pos[3] - 3.) < 1e-9,
+      'E=%.6f expected=%.6f' % (pe._creep_old_transform.pos[3], 3.))
 check('G owed cleared after repayment', es._creep_owed == 0.)
 
 # --- Case H: repayment SPREADS over travel_creep_bleed mm, not dumped on
@@ -155,10 +164,13 @@ check('H setup: owed before repayment', abs(es._creep_owed - 0.5) < 1e-9)
 # owed=0.5, the rate is 0.5/5 = 0.1 mm creep per mm of real extrusion.
 pe.move([50.2, 0., 0., 0.5], 1500.)  # gcode wants +0.5mm E, dist=0.5mm
 expected_repay_1 = 0.5 * (0.5 / 5.)  # 0.05
+# Still owing 0.45 after this move, so downstream == gcode - 0.45 == 0.05,
+# and the move itself is de + share == 0.5 + 0.05 == 0.55.
 check('H first (short) extrude move repays only its proportional share',
-      abs(pe._creep_old_transform.pos[3] - (0.5 + expected_repay_1)) < 1e-9,
+      abs(pe._creep_old_transform.pos[3] - (0.5 - (0.5 - expected_repay_1)))
+      < 1e-9,
       'E=%.6f expected=%.6f' % (pe._creep_old_transform.pos[3],
-                                0.5 + expected_repay_1))
+                                0.5 - (0.5 - expected_repay_1)))
 check('H owed shrank by the same share, NOT to zero',
       abs(es._creep_owed - (0.5 - expected_repay_1)) < 1e-9,
       'owed=%.6f' % es._creep_owed)
@@ -196,6 +208,13 @@ pe.move([50., 0., 0., 0.], 3000.)   # owed = 0.5
 pe.move([50., 0., 0., -1.], 6000.)  # a retract lands here instead of an extrude
 check('J retract with pending debt settles it all in one move',
       es._creep_owed == 0., 'owed=%.6f' % es._creep_owed)
+# YUMI: the debt being settled means the offset returns to zero, so
+# downstream == the raw gcode target. Sending gcode + owed instead made a
+# 1 mm retract move the chain by EXACTLY NOTHING (-1 + 0.5 == -0.5, which
+# is where it already sat): the slicer's retraction silently disappeared.
+check('J retract with pending debt: downstream == the gcode target',
+      abs(pe._creep_old_transform.pos[3] - (-1.)) < 1e-9,
+      'E=%.6f expected=%.6f' % (pe._creep_old_transform.pos[3], -1.))
 
 # --- Case F: feature OFF (rate=0, default) -- byte-for-byte untouched ------
 es = FakeStepper(rate=0., cap=1., min_dist=10.)
